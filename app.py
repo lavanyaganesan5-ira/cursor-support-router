@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from datetime import datetime, timedelta
+from html import escape
 
 import pandas as pd
 import plotly.express as px
@@ -105,6 +106,42 @@ def configure_page() -> None:
                 color: #94a3b8;
                 font-size: 0.9rem;
             }
+            .table-scroll {
+                max-height: 640px;
+                overflow-y: auto;
+                border: 1px solid rgba(148, 163, 184, 0.22);
+                border-radius: 14px;
+            }
+            table.support-table {
+                width: 100%;
+                border-collapse: collapse;
+                background: rgba(15, 23, 42, 0.72);
+                font-size: 0.92rem;
+            }
+            table.support-table th {
+                position: sticky;
+                top: 0;
+                z-index: 1;
+                background: #0f172a;
+                color: #cbd5e1;
+                padding: 0.75rem;
+                border-bottom: 1px solid rgba(148, 163, 184, 0.28);
+                text-align: left;
+            }
+            table.support-table td {
+                padding: 0.7rem 0.75rem;
+                border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+                vertical-align: top;
+            }
+            .badge {
+                display: inline-flex;
+                align-items: center;
+                white-space: nowrap;
+                border-radius: 999px;
+                padding: 0.2rem 0.55rem;
+                font-size: 0.82rem;
+                font-weight: 800;
+            }
         </style>
         """,
         unsafe_allow_html=True,
@@ -192,15 +229,65 @@ def ticket_dataframe() -> pd.DataFrame:
     ]
 
 
-def style_priority(value: str) -> str:
-    color = PRIORITY_COLORS.get(value, "#64748b")
+def badge(label: str, background: str, color: str = "#ffffff") -> str:
+    return (
+        f'<span class="badge" style="background:{background}; color:{color};">'
+        f"{escape(label)}</span>"
+    )
+
+
+def priority_badge(value: str) -> str:
     text_color = "#111827" if value == "P2" else "#ffffff"
-    return f"background-color: {color}; color: {text_color}; font-weight: 800;"
+    return badge(value, PRIORITY_COLORS.get(value, "#64748b"), text_color)
 
 
-def style_sentiment(value: str) -> str:
-    color = SENTIMENT_COLORS.get(value, "#334155")
-    return f"background-color: {color}; color: #ffffff; font-weight: 700;"
+def sentiment_badge(value: str) -> str:
+    return badge(value, SENTIMENT_COLORS.get(value, "#334155"))
+
+
+def render_html_table(df: pd.DataFrame, max_height: int | None = None) -> None:
+    style = f"max-height:{max_height}px;" if max_height else ""
+    headers = "".join(f"<th>{escape(column)}</th>" for column in df.columns)
+    rows = []
+
+    for _, row in df.iterrows():
+        cells = []
+        for column in df.columns:
+            value = row[column]
+            if column == "Priority":
+                cell = priority_badge(str(value))
+            elif column == "Sentiment":
+                cell = sentiment_badge(str(value))
+            elif column == "Assigned Engineer" and not value:
+                cell = '<span class="small-muted">Unassigned</span>'
+            elif column == "Status":
+                color = "#22c55e" if value == "Routed" else "#64748b"
+                cell = badge(str(value), color)
+            elif column == "Load %":
+                load_pct = float(value)
+                color = load_color(load_pct)
+                cell = (
+                    f"<strong>{load_pct}%</strong>"
+                    '<div class="load-track">'
+                    f'<div class="load-fill" style="width:{min(load_pct, 100)}%; background:{color};"></div>'
+                    "</div>"
+                )
+            else:
+                cell = escape(str(value))
+            cells.append(f"<td>{cell}</td>")
+        rows.append(f"<tr>{''.join(cells)}</tr>")
+
+    st.markdown(
+        f"""
+        <div class="table-scroll" style="{style}">
+            <table class="support-table">
+                <thead><tr>{headers}</tr></thead>
+                <tbody>{''.join(rows)}</tbody>
+            </table>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
 
 def render_live_queue() -> None:
@@ -252,11 +339,7 @@ def render_live_queue() -> None:
         st.info("Routing prioritizes P0/P1 tickets, then longest wait time, while respecting skill match and capacity.")
 
     df = ticket_dataframe()
-    styled_df = df.style.map(style_priority, subset=["Priority"]).map(
-        style_sentiment,
-        subset=["Sentiment"],
-    )
-    st.dataframe(styled_df, use_container_width=True, hide_index=True, height=640)
+    render_html_table(df, max_height=640)
 
     priority_counts = df["Priority"].value_counts().rename_axis("Priority").reset_index(name="Tickets")
     fig = px.bar(
@@ -341,11 +424,7 @@ def render_engineer_workload() -> None:
         fig.update_layout(paper_bgcolor="rgba(0,0,0,0)", legend_title_text="")
         st.plotly_chart(fig, use_container_width=True)
 
-    styled_df = df.style.map(
-        lambda value: f"background-color: {load_color(value)}; color: #111827; font-weight: 800;",
-        subset=["Load %"],
-    )
-    st.dataframe(styled_df, use_container_width=True, hide_index=True)
+    render_html_table(df)
 
     st.subheader("Load Progress")
     left, right = st.columns(2)
